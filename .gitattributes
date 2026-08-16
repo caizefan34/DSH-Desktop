@@ -1,0 +1,13 @@
+# 统一换行符，避免 Windows/Linux 差异
+* text=auto
+
+# 特定文件类型
+*.js   text eol=lf
+*.json text eol=lf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.md   text eol=lf
+
+# 二进制文件
+*.png  binary
+*.ico  binary

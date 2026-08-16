@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSH Desktop — 未连接</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%);
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    padding: 24px;
+  }
+  .card {
+    max-width: 520px;
+    width: 100%;
+    text-align: center;
+    background: rgba(30, 41, 59, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 20px;
+    padding: 48px 40px;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  }
+  .icon {
+    width: 80px;
+    height: 80px;
+    margin: 0 auto 24px;
+    border-radius: 20px;
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 34px;
+    font-weight: 800;
+    color: #fff;
+    letter-spacing: 1px;
+    box-shadow: 0 10px 28px rgba(99, 102, 241, 0.4);
+  }
+  h1 {
+    font-size: 24px;
+    font-weight: 700;
+    color: #f1f5f9;
+    margin-bottom: 10px;
+  }
+  p {
+    color: #94a3b8;
+    line-height: 1.7;
+    font-size: 15px;
+    margin-bottom: 24px;
+  }
+  .command {
+    font-family: 'Cascadia Code', Consolas, monospace;
+    background: #0f172a;
+    padding: 14px 18px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    font-size: 13px;
+    color: #a5b4fc;
+    margin-bottom: 28px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 24px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    transition: all 0.15s ease;
+    text-decoration: none;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    color: #fff;
+    box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+  }
+  .btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 22px rgba(99, 102, 241, 0.45);
+  }
+  .btn-ghost {
+    background: rgba(148, 163, 184, 0.12);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+  }
+  .btn-ghost:hover {
+    background: rgba(148, 163, 184, 0.2);
+  }
+  .footer {
+    margin-top: 28px;
+    font-size: 12px;
+    color: #64748b;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">DSH</div>
+    <h1>无法连接到 DSH 服务</h1>
+    <p>DSH Web 服务尚未就绪。请在终端中手动启动，然后点击重试；<br>或让应用自动尝试重新连接。</p>
+    <div class="command">npx @deepseek-ai/dsh web</div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="retry()">🔄 重试连接</button>
+      <button class="btn btn-ghost" onclick="openGithub()">📖 查看文档</button>
+    </div>
+    <div class="footer">目标地址 · http://127.0.0.1:3080</div>
+  </div>
+  <script>
+    function retry() {
+      if (window.dshDesktop && window.dshDesktop.reload) {
+        window.dshDesktop.reload();
+      } else {
+        location.reload();
+      }
+    }
+    function openGithub() {
+      if (window.dshDesktop && window.dshDesktop.openExternal) {
+        window.dshDesktop.openExternal('https://github.com/caizefan34/DSH-Desktop');
+      }
+    }
+  </script>
+</body>
+</html>

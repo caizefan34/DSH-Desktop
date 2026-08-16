@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, ipcMain, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
@@ -6,11 +6,17 @@ const fs = require('fs');
 
 // ─── Config ─────────────────────────────────────────────────────────────
 const DSH_WEB_URL = 'http://127.0.0.1:3080';
+const GITHUB_URL = 'https://github.com/caizefan34/DSH-Desktop';
+const DSH_GITHUB_URL = 'https://github.com/deepseek-ai/deepseek-harness';
 const CHECK_INTERVAL_MS = 2000;
 const MAX_START_WAIT_MS = 30000;
 const CONFIG_PATH = path.join(app.getPath('userData'), 'window-state.json');
+const ICON_PATH = path.join(__dirname, 'assets', 'icon.png');
+const SPLASH_PATH = path.join(__dirname, 'splash.html');
+const OFFLINE_PATH = path.join(__dirname, 'offline.html');
 
 let mainWindow = null;
+let splashWindow = null;
 let tray = null;
 let dshProcess = null;
 let isQuitting = false;
@@ -37,18 +43,13 @@ function saveWindowState() {
 
 // ─── Tray Icon ─────────────────────────────────────────────────────────
 function createTray() {
-  // Create a simple 16x16 tray icon programmatically
-  const iconSize = 16;
-  const canvas = nativeImage.createEmpty();
-  // Use a simple colored square as icon
-  const icon = nativeImage.createFromBuffer(
-    Buffer.from(
-      // Minimal PNG: blue square
-      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMklEQVQ4T2P8z8BQz0BpwEQpBhiwA0YK8xkpzGekMINCmf7//89Qr2CkvICBggAA0kMMERBEBG4AAAAASUVORK5CYII=',
-      'base64'
-    ),
-    { width: iconSize, height: iconSize }
-  );
+  let icon = nativeImage.createFromPath(ICON_PATH);
+  if (icon.isEmpty()) {
+    icon = nativeImage.createEmpty();
+  }
+  if (process.platform === 'win32') {
+    icon = icon.resize({ width: 16, height: 16 });
+  }
 
   tray = new Tray(icon);
   tray.setToolTip('DSH Desktop — DeepSeek Harness');
@@ -60,17 +61,23 @@ function createTray() {
     },
     { type: 'separator' },
     {
-      label: 'DSH 状态',
-      enabled: false,
-      icon: isServerActive
-        ? createStatusIcon('#22c55e')  // green
-        : createStatusIcon('#ef4444')  // red
-    },
-    {
-      label: isServerActive ? '● 运行中' : '○ 未连接',
+      label: isServerActive ? '● DSH 服务运行中' : '○ DSH 服务未连接',
       enabled: false
     },
     { type: 'separator' },
+    {
+      label: '重新加载 DSH',
+      click: () => { if (mainWindow) mainWindow.loadURL(DSH_WEB_URL); }
+    },
+    {
+      label: '重启 DSH 服务',
+      click: () => restartDshServer()
+    },
+    { type: 'separator' },
+    {
+      label: '关于 DSH Desktop',
+      click: () => showAbout()
+    },
     {
       label: '退出',
       click: () => { isQuitting = true; app.quit(); }
@@ -80,15 +87,11 @@ function createTray() {
   tray.setContextMenu(contextMenu);
   tray.on('double-click', () => {
     if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
     }
   });
-}
-
-function createStatusIcon(color) {
-  // Simple colored dot as status indicator
-  return nativeImage.createEmpty();
 }
 
 function updateTrayStatus(active) {
@@ -97,36 +100,28 @@ function updateTrayStatus(active) {
     tray.setToolTip(active
       ? 'DSH Desktop — DeepSeek Harness (已连接)'
       : 'DSH Desktop — DeepSeek Harness (未连接)');
+    // 重建菜单以更新状态文案
+    createTray();
   }
 }
 
 // ─── DSH Server Management ─────────────────────────────────────────────
 function findDshCommand() {
-  // Try common locations
-  const candidates = [
-    // npx
-    { cmd: process.platform === 'win32' ? 'npx.cmd' : 'npx', args: ['@deepseek-ai/dsh', 'web'] },
-    // dsh directly (if installed globally or via corepack)
-    { cmd: 'dsh', args: ['web'] },
-  ];
-
-  // Also check if DSH_HOME/config/agent-presets exists for custom paths
-  const dshHome = process.env.DSH_HOME || path.join(require('os').homedir(), '.dsh');
-  const dshNpxPath = path.join(require('os').homedir(), 'AppData', 'Local', 'npm-cache', '_npx');
-
-  return candidates[0]; // Prefer npx
+  return {
+    cmd: process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    args: ['@deepseek-ai/dsh', 'web']
+  };
 }
 
 function startDshServer() {
   return new Promise((resolve, reject) => {
     const { cmd, args } = findDshCommand();
     console.log(`[DSH-Desktop] Starting DSH web server: ${cmd} ${args.join(' ')}`);
-
-    const env = { ...process.env };
+    sendSplashStatus('正在启动 DSH 服务...');
 
     dshProcess = spawn(cmd, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env,
+      env: { ...process.env },
       shell: process.platform === 'win32',
       windowsHide: true,
     });
@@ -134,9 +129,7 @@ function startDshServer() {
     dshProcess.stdout.on('data', (data) => {
       const text = data.toString();
       console.log(`[DSH] ${text}`);
-      // Check for the server listening message
       if (text.includes('listening') || text.includes('started') || text.includes('http')) {
-        // Give it a moment to fully initialize
         setTimeout(() => resolve(true), 1000);
       }
     });
@@ -153,9 +146,8 @@ function startDshServer() {
     dshProcess.on('exit', (code, signal) => {
       console.log(`[DSH-Desktop] DSH server exited (code=${code}, signal=${signal})`);
       dshProcess = null;
-      updateTrayStatus(false);
+      if (tray) updateTrayStatus(false);
       if (!isQuitting) {
-        // Auto-restart after 3 seconds if not intentional quit
         setTimeout(() => {
           if (!isQuitting && mainWindow) {
             console.log('[DSH-Desktop] Auto-restarting DSH server...');
@@ -165,10 +157,8 @@ function startDshServer() {
       }
     });
 
-    // Timeout
     setTimeout(() => {
       if (dshProcess) {
-        // Server might still be starting, check if port is open
         checkServer().then(ok => {
           if (ok) resolve(true);
           else reject(new Error('DSH server start timed out'));
@@ -182,7 +172,6 @@ function stopDshServer() {
   if (dshProcess) {
     console.log('[DSH-Desktop] Stopping DSH server...');
     dshProcess.kill('SIGTERM');
-    // Force kill after 5 seconds
     setTimeout(() => {
       if (dshProcess) {
         dshProcess.kill('SIGKILL');
@@ -190,6 +179,20 @@ function stopDshServer() {
       }
     }, 5000);
   }
+}
+
+function restartDshServer() {
+  stopDshServer();
+  setTimeout(() => {
+    try {
+      startDshServer().then(() => {
+        if (tray) updateTrayStatus(true);
+        if (mainWindow) mainWindow.loadURL(DSH_WEB_URL);
+      });
+    } catch (err) {
+      console.error('[DSH-Desktop] Restart failed:', err.message);
+    }
+  }, 2000);
 }
 
 // ─── Server Health Check ───────────────────────────────────────────────
@@ -210,16 +213,12 @@ function startHealthCheck() {
     const active = await checkServer();
     if (active !== wasActive) {
       wasActive = active;
-      updateTrayStatus(active);
+      if (tray) updateTrayStatus(active);
       if (mainWindow) {
         mainWindow.webContents.send('server-status', active);
-        if (active && mainWindow.webContents.getURL().startsWith('about:blank')) {
+        if (active && !mainWindow.webContents.getURL().startsWith(DSH_WEB_URL)) {
           mainWindow.loadURL(DSH_WEB_URL);
         }
-      }
-      if (!active && mainWindow && !mainWindow.webContents.isLoading()) {
-        // Show a status page when disconnected
-        mainWindow.webContents.send('server-status', false);
       }
     }
   }, CHECK_INTERVAL_MS);
@@ -228,6 +227,44 @@ function startHealthCheck() {
 }
 
 // ─── Window Creation ───────────────────────────────────────────────────
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 420,
+    height: 360,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    alwaysOnTop: true,
+    show: false,
+    skipTaskbar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+    },
+  });
+
+  splashWindow.loadFile(SPLASH_PATH);
+  splashWindow.once('ready-to-show', () => {
+    if (splashWindow) splashWindow.show();
+  });
+}
+
+function sendSplashStatus(status) {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.webContents.send('splash-status', status);
+  }
+}
+
+function closeSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+    splashWindow = null;
+  }
+}
+
 function createWindow() {
   const state = loadWindowState();
   const { width = 1280, height = 800, x, y, maximized = false } = state || {};
@@ -239,17 +276,16 @@ function createWindow() {
     minHeight: 600,
     show: false,
     title: 'DSH Desktop',
-    icon: path.join(__dirname, 'assets', 'icon.png'),
+    icon: ICON_PATH,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: false,
     },
-    backgroundColor: '#0f172a',  // slate-900 while loading
+    backgroundColor: '#0f172a',
   };
 
-  // Restore position if saved and valid
   if (x !== undefined && y !== undefined) {
     windowOptions.x = x;
     windowOptions.y = y;
@@ -257,52 +293,48 @@ function createWindow() {
 
   mainWindow = new BrowserWindow(windowOptions);
 
-  // Load the DSH web UI
-  mainWindow.loadURL(DSH_WEB_URL);
+  // 先加载离线页占位，连接成功后切换到 DSH URL
+  mainWindow.loadFile(OFFLINE_PATH);
 
-  // Window state persistence
   mainWindow.on('resize', saveWindowState);
   mainWindow.on('move', saveWindowState);
   mainWindow.on('maximize', saveWindowState);
   mainWindow.on('unmaximize', saveWindowState);
 
-  // Minimize to tray instead of closing
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
       mainWindow.hide();
-      // Show notification that app is still running
-      if (Notification.isSupported()) {
-        const notif = new Notification({
-          title: 'DSH Desktop',
-          body: '应用已最小化到系统托盘，双击托盘图标可重新打开。',
-          silent: true,
-        });
-        notif.show();
-      }
+      try {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: 'DSH Desktop',
+            body: '应用已最小化到系统托盘，双击托盘图标可重新打开。',
+            silent: true,
+          }).show();
+        }
+      } catch (_) { /* ignore */ }
     }
   });
 
-  // Maximize if previously maximized
   if (maximized) {
     mainWindow.maximize();
   }
 
   mainWindow.once('ready-to-show', () => {
+    if (!mainWindow) return;
     mainWindow.show();
+    closeSplash();
   });
 
-  // Handle external links
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    // Open external links in default browser
-    if (!url.startsWith(DSH_WEB_URL)) {
-      require('electron').shell.openExternal(url);
+    if (!url.startsWith(DSH_WEB_URL) && !url.startsWith('file://')) {
+      shell.openExternal(url);
       return { action: 'deny' };
     }
     return { action: 'allow' };
   });
 
-  // Set custom user agent
   mainWindow.webContents.userAgent = mainWindow.webContents.userAgent.replace(
     /Electron\/\S+/,
     'DSHDesktop/1.0'
@@ -310,100 +342,142 @@ function createWindow() {
 
   // ─── Keyboard Shortcuts ──────────────────────────────────────
   mainWindow.webContents.on('before-input-event', (event, input) => {
-    // F5 = reload
     if (input.key === 'F5' && !input.control && !input.meta) {
       mainWindow.loadURL(DSH_WEB_URL);
       event.preventDefault();
     }
-    // F12 = toggle devtools
     if (input.key === 'F12' && !input.control && !input.meta) {
       if (mainWindow.webContents.isDevToolsOpened()) {
         mainWindow.webContents.closeDevTools();
       } else {
-        mainWindow.webContents.openDevTools();
+        mainWindow.webContents.openDevTools({ mode: 'detach' });
       }
       event.preventDefault();
     }
-    // Ctrl+R = reload
     if (input.key === 'r' && (input.control || input.meta) && !input.shift) {
       mainWindow.loadURL(DSH_WEB_URL);
       event.preventDefault();
     }
-    // Ctrl+Shift+I = devtools
     if (input.key === 'i' && (input.control || input.meta) && input.shift) {
       if (mainWindow.webContents.isDevToolsOpened()) {
         mainWindow.webContents.closeDevTools();
       } else {
-        mainWindow.webContents.openDevTools();
+        mainWindow.webContents.openDevTools({ mode: 'detach' });
       }
       event.preventDefault();
     }
   });
 }
 
+// ─── Menu Bar ──────────────────────────────────────────────────────────
+function createMenu() {
+  const template = [
+    {
+      label: '文件',
+      submenu: [
+        { label: '重新加载 DSH', accelerator: 'F5', click: () => { if (mainWindow) mainWindow.loadURL(DSH_WEB_URL); } },
+        { label: '重启 DSH 服务', click: () => restartDshServer() },
+        { type: 'separator' },
+        { role: 'quit', label: '退出' }
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' }
+      ]
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '刷新' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '重置缩放' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' }
+      ]
+    },
+    {
+      label: '帮助',
+      submenu: [
+        { label: '关于 DSH Desktop', click: () => showAbout() },
+        { type: 'separator' },
+        { label: 'GitHub 仓库', click: () => shell.openExternal(GITHUB_URL) },
+        { label: 'DeepSeek Harness', click: () => shell.openExternal(DSH_GITHUB_URL) },
+        { type: 'separator' },
+        { label: '报告 Bug', click: () => shell.openExternal(GITHUB_URL + '/issues/new?labels=bug') },
+        { label: '功能建议', click: () => shell.openExternal(GITHUB_URL + '/issues/new?labels=enhancement') }
+      ]
+    }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ─── About Dialog ──────────────────────────────────────────────────────
+function showAbout() {
+  const info = {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+  };
+  dialog.showMessageBox({
+    type: 'info',
+    title: '关于 DSH Desktop',
+    message: 'DSH Desktop',
+    detail: `DeepSeek Harness 桌面客户端\n\n版本: v${info.version}\nElectron: ${info.electron}\nChromium: ${info.chrome}\nNode.js: ${info.node}\n\n目标服务: ${DSH_WEB_URL}\n\n© 2025 Zefan Cai\nMIT License`,
+    buttons: ['确定', 'GitHub 仓库'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    icon: nativeImage.createFromPath(ICON_PATH),
+  }).then(({ response }) => {
+    if (response === 1) shell.openExternal(GITHUB_URL);
+  });
+}
+
 // ─── App Lifecycle ─────────────────────────────────────────────────────
 app.whenReady().then(async () => {
+  createSplashWindow();
   createTray();
   createWindow();
+  createMenu();
   startHealthCheck();
 
-  // Check if DSH server is already running
+  sendSplashStatus('正在检查 DSH 服务...');
+
   const serverRunning = await checkServer();
   if (!serverRunning) {
     try {
       await startDshServer();
-      updateTrayStatus(true);
+      if (tray) updateTrayStatus(true);
       if (mainWindow) {
+        sendSplashStatus('连接成功，正在加载...');
         mainWindow.loadURL(DSH_WEB_URL);
       }
+      closeSplash();
     } catch (err) {
       console.error('[DSH-Desktop] Could not start DSH server:', err.message);
-      // Show error in window
+      // 显示离线页
       if (mainWindow) {
-        mainWindow.loadURL(`data:text/html,${encodeURIComponent(`
-          <!DOCTYPE html>
-          <html>
-          <head><meta charset="utf-8"><title>DSH Desktop</title>
-          <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            body {
-              background: #0f172a; color: #e2e8f0;
-              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-              display: flex; align-items: center; justify-content: center;
-              min-height: 100vh;
-            }
-            .container { text-align: center; max-width: 480px; padding: 2rem; }
-            .icon { font-size: 3rem; margin-bottom: 1.5rem; }
-            h1 { font-size: 1.5rem; margin-bottom: 0.75rem; color: #f1f5f9; }
-            p { color: #94a3b8; line-height: 1.6; margin-bottom: 1.5rem; }
-            .btn {
-              display: inline-block; padding: 0.75rem 2rem;
-              background: #3b82f6; color: white; border: none;
-              border-radius: 0.5rem; font-size: 0.95rem;
-              cursor: pointer; text-decoration: none;
-            }
-            .btn:hover { background: #2563eb; }
-            .detail { font-size: 0.8rem; color: #64748b; margin-top: 1rem; }
-          </style>
-          </head>
-          <body>
-            <div class="container">
-              <div class="icon">🚀</div>
-              <h1>DSH 服务未启动</h1>
-              <p>无法连接到 DSH Web 服务。请手动启动 DSH 后再试。</p>
-              <p style="font-family:monospace;background:#1e293b;padding:0.75rem;border-radius:0.5rem;font-size:0.85rem;">
-                npx @deepseek-ai/dsh web
-              </p>
-              <button class="btn" onclick="location.reload()">重试连接</button>
-              <div class="detail">尝试连接: ${DSH_WEB_URL}</div>
-            </div>
-          </body>
-          </html>
-        `)}`);
+        mainWindow.loadFile(OFFLINE_PATH);
       }
+      closeSplash();
     }
   } else {
-    updateTrayStatus(true);
+    if (tray) updateTrayStatus(true);
+    sendSplashStatus('连接成功，正在加载...');
+    if (mainWindow) mainWindow.loadURL(DSH_WEB_URL);
+    closeSplash();
   }
 
   // IPC handlers
@@ -422,23 +496,19 @@ app.whenReady().then(async () => {
     if (mainWindow) mainWindow.loadURL(DSH_WEB_URL);
   });
 
-  ipcMain.on('restart-dsh', async () => {
-    stopDshServer();
-    setTimeout(async () => {
-      try {
-        await startDshServer();
-        updateTrayStatus(true);
-        if (mainWindow) mainWindow.loadURL(DSH_WEB_URL);
-      } catch (err) {
-        console.error('[DSH-Desktop] Restart failed:', err.message);
-      }
-    }, 2000);
+  ipcMain.on('restart-dsh', () => {
+    restartDshServer();
+  });
+
+  ipcMain.on('open-external', (_event, url) => {
+    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+      shell.openExternal(url);
+    }
   });
 });
 
 app.on('window-all-closed', () => {
-  // On Windows, we keep the app running in tray
-  // Only quit if explicitly told to
+  // Windows 上常驻托盘，不退出
 });
 
 app.on('activate', () => {
@@ -452,6 +522,7 @@ app.on('before-quit', () => {
   isQuitting = true;
   stopDshServer();
   saveWindowState();
+  closeSplash();
   if (tray) {
     tray.destroy();
     tray = null;
