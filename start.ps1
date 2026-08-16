@@ -1,4 +1,4 @@
-#requires -version 5.1
+﻿#requires -version 5.1
 <#
 .SYNOPSIS
   DSH Desktop -- DeepSeek Harness Desktop Client Launcher
@@ -16,12 +16,38 @@ if ($Host.Name -eq 'Windows PowerShell ISE Host') {
     exit 1
 }
 
-# ─── ANSI colors ────────────────────────────────────────────────────
+# Enable ANSI VT processing on Windows 10+ in PowerShell 5.1
+$WinMajor = [Environment]::OSVersion.Version.Major
+$WinMinor = [Environment]::OSVersion.Version.Minor
+$WinBuild = [Environment]::OSVersion.Version.Build
+if ($WinMajor -ge 10) {
+    $h = [System.Runtime.InteropServices.Marshal]::GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+    $null = [System.Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer(
+        [System.Runtime.InteropServices.Marshal]::GetFunctionPointerForDelegate(
+            [Func[IntPtr, UInt32, UInt32, Int32]]{ param($h, $m, $v) [System.Runtime.InteropServices.Marshal]::GetLastWin32Error() }),
+        [Func[IntPtr, UInt32, UInt32, Int32]]
+    ) 2>$null
+    # Simpler: just use .NET to enable
+    try {
+        $Kernel32 = Add-Type -MemberDefinition @"
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+"@ -Name "Kernel32" -Namespace "Win32" -PassThru
+        $mode = 0
+        if ($Kernel32::GetConsoleMode($h, [ref]$mode)) {
+            $Kernel32::SetConsoleMode($h, $mode -bor 0x0004) | Out-Null  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        }
+    } catch {}
+}
+
+# 鈹€鈹€鈹€ ANSI colors 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 $R = "`e[91m"; $G = "`e[92m"; $Y = "`e[93m"
 $B = "`e[94m"; $M = "`e[95m"; $C = "`e[96m"; $W = "`e[97m"
 $GY = "`e[90m"; $RS = "`e[0m"
 
-# ─── Paths ───────────────────────────────────────────────────────────
+# 鈹€鈹€鈹€ Paths 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 $AppDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $AppDir
 $MainJs   = Join-Path $AppDir "main.js"
@@ -30,37 +56,31 @@ $NpxCmd   = if (Get-Command npx.cmd -ErrorAction SilentlyContinue) { 'npx.cmd' }
 
 Clear-Host
 
-# ═════════════════════════════════════════════════════════════════════
-#  Logo
-# ═════════════════════════════════════════════════════════════════════
-Write-Host @"
-${B}╔══════════════════════════════════════════════════════════════════════╗${RS}
-${B}║${RS}                                                                      ${B}║${RS}
-${B}║${RS}  ${R}   ____  _     ____    ${W}_____            _            _       ${RS}  ${B}║${RS}
-${B}║${RS}  ${R}  / ___|| |__ / ___|   ${W}|  ___|__  _ __ | |_ ___  ___| |_     ${RS}  ${B}║${RS}
-${B}║${RS}  ${R}  \___ \| '_ \\___ \   ${W}| |_ / _ \| '_ \| __/ _ \/ __| __|    ${RS}  ${B}║${RS}
-${B}║${RS}  ${R}   ___) | | | |___) |  ${W}|  _| (_) | | | | ||  __/ (__| |_     ${RS}  ${B}║${RS}
-${B}║${RS}  ${R}  |____/|_| |_|____/   ${W}|_|  \___/|_| |_|\__\___|\___|\__|    ${RS}  ${B}║${RS}
-${B}║${RS}                                                                      ${B}║${RS}
-${B}║${RS}         ${G}◆${RS}  ${C}DeepSeek Harness${RS}  ${G}◆${RS}  ${M}DeskTop Client${RS}  ${G}◆${RS}         ${B}║${RS}
-${B}║${RS}                                                                      ${B}║${RS}
-${B}╚══════════════════════════════════════════════════════════════════════╝${RS}
-"@
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?#  Logo (pure ASCII - zero encoding issues)
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?Write-Host "${B}+------------------------------------------------------------------------------+${RS}"
+Write-Host "${B}|                                                                              |${RS}"
+Write-Host "${B}|${RS}  ${R}   ____  _     ____    ${W}_____            _            _       ${RS}  ${B}|${RS}"
+Write-Host "${B}|${RS}  ${R}  / ___|| |__ / ___|   ${W}|  ___|__  _ __ | |_ ___  ___| |_     ${RS}  ${B}|${RS}"
+Write-Host "${B}|${RS}  ${R}  \___ \| '_ \\___ \   ${W}| |_ / _ \| '_ \| __/ _ \/ __| __|    ${RS}  ${B}|${RS}"
+Write-Host "${B}|${RS}  ${R}   ___) | | | |___) |  ${W}|  _| (_) | | | | ||  __/ (__| |_     ${RS}  ${B}|${RS}"
+Write-Host "${B}|${RS}  ${R}  |____/|_| |_|____/   ${W}|_|  \___/|_| |_|\__\___|\___|\__|    ${RS}  ${B}|${RS}"
+Write-Host "${B}|                                                                              |${RS}"
+Write-Host "${B}|${RS}         ${G}o${RS}  ${C}DeepSeek Harness${RS}  ${G}o${RS}  ${M}DeskTop Client${RS}  ${G}o${RS}         ${B}|${RS}"
+Write-Host "${B}|                                                                              |${RS}"
+Write-Host "${B}+------------------------------------------------------------------------------+${RS}"
 Write-Host ""
 
-# ─── Divider ─────────────────────────────────────────────────────────
-Write-Host "${GY}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RS}"
+# 鈹€鈹€鈹€ Info block 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 Write-Host " ${W}*${RS} Version: ${G}v1.0.0${RS}"
 Write-Host " ${W}*${RS} URL:     ${C}http://127.0.0.1:3080${RS}"
 Write-Host " ${W}*${RS} Engine:  ${Y}Electron 33 / Node.js 24${RS}"
 Write-Host " ${W}*${RS} OS:      ${Y}Windows x64${RS}"
-Write-Host "${GY}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RS}"
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 Write-Host ""
 
-# ═════════════════════════════════════════════════════════════════════
-#  Environment checks
-# ═════════════════════════════════════════════════════════════════════
-$Pass = $true
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?#  Environment checks
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?$Pass = $true
 
 # Node.js
 try {
@@ -89,9 +109,9 @@ if (Test-Path $Electron) {
 
 # DSH service
 Write-Host ""
-Write-Host "${GY}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RS}"
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 Write-Host " ${W}*${RS} DSH Web Service${RS}"
-Write-Host "${GY}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RS}"
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 
 $checkPort = { netstat -ano | Select-String ":3080" | Select-String "LISTENING" }
 $serverOk = & $checkPort
@@ -122,10 +142,8 @@ if ($serverOk) {
     }
 }
 
-# ═════════════════════════════════════════════════════════════════════
-#  Launch
-# ═════════════════════════════════════════════════════════════════════
-Write-Host ""
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?#  Launch
+# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?Write-Host ""
 if (-not $Pass) {
     Write-Host "${R}============================================${RS}"
     Write-Host "${R}  X  Fix errors above and retry${RS}"
@@ -153,10 +171,10 @@ try {
 Start-Sleep -Seconds 2
 
 Write-Host ""
-Write-Host "${GY}────────────────────────────────────────────────────────────────${RS}"
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 Write-Host " ${W}Close -> tray | Double-click tray -> show${RS}"
 Write-Host " ${W}F5 reload | F12 devtools${RS}"
-Write-Host "${GY}────────────────────────────────────────────────────────────────${RS}"
+Write-Host "${GY}----------------------------------------------------------------------${RS}"
 Write-Host ""
 
 $dshJob | Wait-Job -Timeout 2 | Out-Null
